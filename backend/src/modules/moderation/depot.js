@@ -58,15 +58,6 @@ exports.rattacher = async (client, idPrincipal, idAuteurPrincipal, doublons) => 
   return rows[0];
 };
 
-exports.envoyerMessage = async (client, { idUtilisateur, idSignalement, message }) => {
-  const { rows } = await client.query(
-    `INSERT INTO notification (id_utilisateur, id_signalement, message) VALUES ($1, $2, $3)
-     RETURNING id_notification AS id, message`,
-    [idUtilisateur, idSignalement, message],
-  );
-  return rows[0];
-};
-
 // F-16. Doublons potentiels : même catégorie, à moins de 50 m, encore ouverts (RG-05)
 exports.lister = async ({ statut, categorie, gravite, zone, du, au, tri, page, limite }) => {
   const { rows } = await db.query(

@@ -5,7 +5,8 @@ const COLONNES = `
   i.id_intervention AS id, i.id_signalement AS "idSignalement", i.id_equipe AS "idEquipe", e.nom AS equipe,
   i.statut, to_char(i.date_prevue, 'YYYY-MM-DD') AS "datePrevue", to_char(i.date_debut, 'YYYY-MM-DD') AS "dateDebut",
   to_char(i.date_fin, 'YYYY-MM-DD') AS "dateFin", i.remarques,
-  EXISTS (SELECT 1 FROM photo p WHERE p.id_signalement = i.id_signalement AND p.type = 'apres') AS "photoApres"`;
+  (SELECT count(*) FROM photo p WHERE p.id_signalement = i.id_signalement AND p.type = 'apres'
+     AND p.date_ajout >= i.date_debut) > 0 AS "photoApres"`;
 
 exports.equipeDe = async (idUtilisateur) => {
   const { rows } = await db.query('SELECT id_equipe FROM utilisateur WHERE id_utilisateur = $1', [idUtilisateur]);
@@ -54,10 +55,12 @@ exports.terminer = (client, id, dateFin, remarques) => client.query(
   [id, dateFin, remarques ?? null],
 );
 
-exports.compterPhotosApres = async (client, idSignalement) => {
+// Depuis le début des travaux : après un retour en arrière (RG-04), d'anciennes photos ne prouvent plus rien
+exports.compterPhotosApres = async (client, id) => {
   const { rows } = await client.query(
-    "SELECT count(*)::int AS n FROM photo WHERE id_signalement = $1 AND type = 'apres'",
-    [idSignalement],
+    `SELECT count(*)::int AS n FROM photo p JOIN intervention i USING (id_signalement)
+     WHERE i.id_intervention = $1 AND p.type = 'apres' AND p.date_ajout >= i.date_debut`,
+    [id],
   );
   return rows[0].n;
 };
@@ -75,6 +78,18 @@ exports.replanifier = (client, id, datePrevue, remarques) => client.query(
   [id, datePrevue, remarques],
 );
 
+exports.verrouillerActives = (client, idSignalement) => client.query(
+  `SELECT 1 FROM intervention WHERE id_signalement = $1 AND statut <> 'Annule' ORDER BY id_intervention FOR UPDATE`,
+  [idSignalement],
+);
+
+// RG-04 : avant « Pris en charge », il n'y a plus d'équipe assignée ; l'intervention est annulée, mais conservée
+exports.revenir = (client, idSignalement, statut) => client.query(
+  `UPDATE intervention SET statut = $2::varchar, date_fin = NULL, date_debut = CASE WHEN $2::varchar = 'En cours' THEN date_debut END
+   WHERE id_signalement = $1 AND statut <> 'Annule'`,
+  [idSignalement, ['Pris en charge', 'En cours'].includes(statut) ? statut : 'Annule'],
+);
+
 exports.lister = async ({ idEquipe, statut, du, au, page, limite }) => {
   const { rows } = await db.query(
     `SELECT ${COLONNES}, c.nom AS categorie, s.gravite, s.description, s.adresse,
@@ -83,7 +98,7 @@ exports.lister = async ({ idEquipe, statut, du, au, page, limite }) => {
      JOIN equipe e USING (id_equipe)
      JOIN signalement s ON s.id_signalement = i.id_signalement
      JOIN categorie c USING (id_categorie)
-     WHERE ($1::int IS NULL OR i.id_equipe = $1) AND ($2::text IS NULL OR i.statut = $2)
+     WHERE ($1::int IS NULL OR i.id_equipe = $1) AND (i.statut = $2::text OR ($2 IS NULL AND i.statut <> 'Annule'))
        AND ($5::date IS NULL OR i.date_prevue >= $5) AND ($6::date IS NULL OR i.date_prevue <= $6)
      ORDER BY i.date_prevue, i.id_intervention
      LIMIT $3 OFFSET $4`,

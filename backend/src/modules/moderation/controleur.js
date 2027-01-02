@@ -45,8 +45,18 @@ const schemaFusion = z.object({
 // 240 : avec sa phrase d'introduction, le texte doit tenir dans notification.message (300)
 const schemaMessage = z.object({ message: z.string().trim().min(1).max(240) });
 
+const schemaRetour = z.object({
+  statut: z.enum(['Nouveau', 'Valide', 'Pris en charge', 'En cours']),
+  motif: z.string('Le motif est obligatoire').trim().min(1, 'Le motif est obligatoire').max(200),
+});
+
 exports.lister = async (req, res) => {
   res.json(await service.lister(valider(schemaListe, req.query)));
+};
+
+exports.revenir = async (req, res) => {
+  const { id } = valider(schemaId, req.params);
+  res.json(await service.revenir(id, valider(schemaRetour, req.body), req.utilisateur.id));
 };
 
 exports.fixerPriorite = async (req, res) => {

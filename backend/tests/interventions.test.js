@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const jwt = require('jsonwebtoken');
+const sharp = require('sharp');
 const request = require('supertest');
 const app = require('../src/app');
 const db = require('../src/noyau/db');
@@ -35,7 +36,10 @@ const appel = (methode, chemin, nom) => {
 const assigner = (idSignalement, options = {}, nom = 'bureau') => appel('post', '/interventions', nom)
   .send({ idSignalement, idEquipe: equipes.a, datePrevue: dates.demain, ...options });
 const statutIntervention = (id, corps, nom = 'agentA') => appel('patch', `/interventions/${id}/statut`, nom).send(corps);
-const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+let JPEG;
+let PNG;
+const revenir = (id, statut, nom = 'admin', motif = 'Erreur de saisie') =>
+  appel('patch', `/signalements/${id}/statut`, nom).send({ statut, motif });
 const envoyerPhoto = (id, contenu = JPEG, nom = 'agentA', type = 'image/jpeg') =>
   appel('post', `/interventions/${id}/photos`, nom).set('Content-Type', type).send(contenu);
 const fichiers = () => fs.readdirSync(dossierPhotos);
@@ -44,6 +48,10 @@ const statutSignalement = async (id) => (await ligne('SELECT statut FROM signale
 beforeAll(async () => {
   dossierPhotos = fs.mkdtempSync(path.join(os.tmpdir(), 'signalroute-'));
   process.env.DOSSIER_PHOTOS = dossierPhotos;
+  const image = sharp({ create: { width: 40, height: 20, channels: 3, background: '#888888' } });
+  // Comme une photo de téléphone : position GPS dans les données EXIF
+  JPEG = await image.clone().withExif({ IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '3/1 51/1 0/1' } }).jpeg().toBuffer();
+  PNG = await image.clone().png().toBuffer();
   dates = await ligne(`SELECT (current_date - 1)::text AS hier, current_date::text AS jour,
     (current_date + 1)::text AS demain, (current_date + 2)::text AS apres`);
   for (const nom of ['a', 'b']) {
@@ -97,7 +105,10 @@ test('cycle complet : assigner, démarrer, résoudre', async () => {
   expect(photo.body.type).toBe('apres');
   expect(fichiers()).toHaveLength(avant + 1);
   const { chemin_fichier: fichier } = await ligne('SELECT chemin_fichier FROM photo WHERE id_photo = $1', [photo.body.id]);
-  expect(fs.readFileSync(path.join(dossierPhotos, fichier))).toEqual(JPEG);
+  expect((await sharp(JPEG).metadata()).exif).toBeDefined();
+  const enregistree = await sharp(fs.readFileSync(path.join(dossierPhotos, fichier))).metadata();
+  expect(enregistree).toMatchObject({ format: 'jpeg', width: 40 });
+  expect(enregistree.exif).toBeUndefined(); // position GPS supprimée
 
   const fin = await statutIntervention(id, { statut: 'Resolu', dateFin: dates.jour });
   expect(fin.status).toBe(200);
@@ -174,12 +185,12 @@ test('photo après travaux : statut, droits, format, taille et nombre contrôlé
   expect((await envoyerPhoto(id, JPEG, 'agentB')).status).toBe(403);
   expect((await envoyerPhoto(id, JPEG, 'citoyen')).status).toBe(403);
   expect((await envoyerPhoto(id, Buffer.from('<script>'))).status).toBe(422); // faux JPEG
+  expect((await envoyerPhoto(id, JPEG.subarray(0, 20))).status).toBe(422); // image tronquée
   expect((await envoyerPhoto(id, '{}', 'agentA', 'application/json')).status).toBe(422);
   expect((await envoyerPhoto(id, Buffer.concat([JPEG, Buffer.alloc(2 * 1024 * 1024)]))).status).toBe(413);
   expect((await envoyerPhoto(2147483647)).status).toBe(404);
   expect(fichiers()).toHaveLength(avant);
 
-  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
   expect((await envoyerPhoto(id, PNG, 'agentA', 'image/png')).status).toBe(201);
   expect((await envoyerPhoto(id)).status).toBe(201);
   expect((await envoyerPhoto(id)).status).toBe(201);
@@ -202,4 +213,45 @@ test('replanifier (UC-04, A3) et filtrer par période (F-27)', async () => {
   await envoyerPhoto(id);
   await statutIntervention(id, { statut: 'Resolu', dateFin: dates.jour });
   expect((await replanifier(corps)).status).toBe(409);
+});
+
+test('RG-04 : l\'administrateur revient en arrière, l\'intervention suit', async () => {
+  const idSignalement = await creerSignalement();
+  const { id } = (await assigner(idSignalement)).body;
+  await statutIntervention(id, { statut: 'En cours' });
+  await envoyerPhoto(id);
+  await statutIntervention(id, { statut: 'Resolu', dateFin: dates.jour });
+  const mission = async (requete = '') => (await appel('get', `/interventions?limite=100${requete}`, 'agentA')).body.interventions.find((i) => i.id === id);
+
+  expect((await revenir(idSignalement, 'En cours')).body).toMatchObject({ id: idSignalement, statut: 'En cours' });
+  expect(await mission()).toMatchObject({ statut: 'En cours', dateDebut: dates.jour, dateFin: null, photoApres: true });
+  const { message } = await ligne('SELECT message FROM notification WHERE id_signalement = $1 ORDER BY id_notification DESC LIMIT 1', [idSignalement]);
+  expect(message).toBe(`Votre signalement n°${idSignalement} a été remis au statut « En cours ». Motif : Erreur de saisie`);
+
+  expect((await revenir(idSignalement, 'Pris en charge')).status).toBe(200);
+  expect(await mission()).toMatchObject({ statut: 'Pris en charge', dateDebut: null, dateFin: null });
+  // Travaux recommencés : l'ancienne photo ne suffit plus
+  await statutIntervention(id, { statut: 'En cours' });
+  expect((await statutIntervention(id, { statut: 'Resolu', dateFin: dates.jour })).body.code).toBe('PHOTO_OBLIGATOIRE');
+
+  expect((await revenir(idSignalement, 'Valide', 'admin', 'é'.repeat(200))).status).toBe(200);
+  expect(await mission()).toBeUndefined();
+  expect((await mission('&statut=Annule')).statut).toBe('Annule');
+  // Nouvelle assignation : l'intervention annulée n'agit plus sur le signalement
+  expect((await assigner(idSignalement, { idEquipe: equipes.b })).status).toBe(201);
+  expect((await statutIntervention(id, { statut: 'En cours' })).status).toBe(409);
+  expect((await appel('patch', `/interventions/${id}`, 'agentA').send({ datePrevue: dates.demain, remarques: 'x' })).status).toBe(409);
+  expect(await statutSignalement(idSignalement)).toBe('Pris en charge');
+});
+
+test('RG-04 : retour refusé sans motif, vers l\'avant, depuis un rejet, ou à un agent', async () => {
+  const id = await creerSignalement('Valide');
+  expect((await revenir(id, 'Nouveau', 'bureau')).status).toBe(403);
+  expect((await revenir(id, 'Nouveau', 'admin', ' ')).status).toBe(422);
+  for (const statut of ['Valide', 'En cours']) expect((await revenir(id, statut)).status).toBe(409);
+  expect((await revenir(id, 'Resolu')).status).toBe(422);
+  expect((await revenir(await creerSignalement('Rejete'), 'Nouveau')).status).toBe(409);
+  expect((await revenir(2147483647, 'Nouveau')).status).toBe(404);
+  expect(await statutSignalement(id)).toBe('Valide');
+  expect((await revenir(id, 'Nouveau')).status).toBe(200);
 });

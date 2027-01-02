@@ -1,6 +1,7 @@
 // Changement de statut d'un signalement, partagé par les modules du rôle 5.
 const { ErreurApi } = require('../../noyau/erreurs');
-const { journaliser } = require('../referentiels/journal');
+const { journaliser } = require('../../noyau/journal');
+const { notifier } = require('../notifications/envoi');
 
 // Transitions de la figure 1 (RG-04). L'annulation par l'auteur relève du rôle 4.
 // « Pris en charge » n'est accessible que depuis « Valide » (RG-07).
@@ -19,11 +20,17 @@ const MESSAGES = {
   Resolu: 'est résolu.',
 };
 
+// RG-04 : ordre du traitement, et libellés affichés au citoyen lors d'un retour en arrière
+const ORDRE = ['Nouveau', 'Valide', 'Pris en charge', 'En cours', 'Resolu'];
+const LIBELLES = { Nouveau: 'Nouveau', Valide: 'Validé', 'Pris en charge': 'Pris en charge', 'En cours': 'En cours' };
+
 const transitionAutorisee = (ancien, nouveau) => (TRANSITIONS[ancien] ?? []).includes(nouveau);
+const retourAutorise = (ancien, nouveau) => ORDRE.includes(nouveau) && ORDRE.indexOf(nouveau) < ORDRE.indexOf(ancien);
 
 // À appeler dans une transaction : `client` écrit ensemble le statut,
-// l'historique (RG-09) et la notification du citoyen (F-28).
-async function changerStatut(client, { idSignalement, nouveauStatut, idAuteur, motif }) {
+// l'historique (RG-09) et la notification du citoyen (F-28, F-29). Appeler ensuite expedier() pour les courriels.
+// `retour` : retour à un statut antérieur, que l'appelant réserve à l'administrateur.
+async function changerStatut(client, { idSignalement, nouveauStatut, idAuteur, motif, retour = false }) {
   if (nouveauStatut === 'Rejete' && !motif?.trim()) {
     throw new ErreurApi(422, 'MOTIF_OBLIGATOIRE', 'Le motif du rejet est obligatoire'); // RG-03
   }
@@ -35,7 +42,8 @@ async function changerStatut(client, { idSignalement, nouveauStatut, idAuteur, m
   );
   const signalement = rows[0];
   if (!signalement) throw new ErreurApi(404, 'SIGNALEMENT_INTROUVABLE', 'Signalement introuvable');
-  if (!transitionAutorisee(signalement.statut, nouveauStatut)) {
+  const autorise = retour ? retourAutorise : transitionAutorisee;
+  if (!autorise(signalement.statut, nouveauStatut)) {
     throw new ErreurApi(409, 'TRANSITION_INTERDITE',
       `Passage de « ${signalement.statut} » à « ${nouveauStatut} » interdit`);
   }
@@ -46,13 +54,13 @@ async function changerStatut(client, { idSignalement, nouveauStatut, idAuteur, m
      VALUES ($1, $2, $3, $4, $5)`,
     [idSignalement, idAuteur, signalement.statut, nouveauStatut, motif ?? null],
   );
-  const message = `Votre signalement n°${idSignalement} ${MESSAGES[nouveauStatut]}${motif ? ` Motif : ${motif}` : ''}`;
-  await client.query(
-    'INSERT INTO notification (id_utilisateur, id_signalement, message) VALUES ($1, $2, $3)',
-    [signalement.id_utilisateur, idSignalement, message],
-  );
+  const annonce = retour ? `a été remis au statut « ${LIBELLES[nouveauStatut]} ».` : MESSAGES[nouveauStatut];
+  await notifier(client, {
+    idUtilisateur: signalement.id_utilisateur, idSignalement,
+    message: `Votre signalement n°${idSignalement} ${annonce}${motif ? ` Motif : ${motif}` : ''}`,
+  });
   await journaliser(client, {
-    idUtilisateur: idAuteur, action: `Statut : ${nouveauStatut}`, objet: `Signalement ${idSignalement}`, details: motif,
+    idUtilisateur: idAuteur, action: `${retour ? 'Retour au statut' : 'Statut'} : ${nouveauStatut}`, objet: `Signalement ${idSignalement}`, details: motif,
   });
 }
 

@@ -10,7 +10,7 @@ const remarques = z.string().trim().min(1).max(1000).optional();
 const schemaAssignation = z.object({ idSignalement: id, idEquipe: id, datePrevue: z.iso.date() });
 const schemaListe = z.object({
   equipe: idTexte.optional(),
-  statut: z.enum(['Pris en charge', 'En cours', 'Resolu']).optional(),
+  statut: z.enum(['Pris en charge', 'En cours', 'Resolu', 'Annule']).optional(),
   // Période du planning (F-27)
   du: z.iso.date().optional(),
   au: z.iso.date().optional(),

@@ -1,6 +1,10 @@
 require('dotenv').config();
 const jwt = require('jsonwebtoken');
 const request = require('supertest');
+
+jest.mock('../src/noyau/courriel', () => ({ envoyer: jest.fn() }));
+const courriel = require('../src/noyau/courriel');
+const { expedier } = require('../src/modules/notifications/envoi');
 const app = require('../src/app');
 const db = require('../src/noyau/db');
 
@@ -33,7 +37,17 @@ beforeAll(async () => {
   )).id;
 });
 
-beforeEach(() => db.query('DELETE FROM notification WHERE id_signalement = $1', [idSignalement]));
+const preferences = (verifie, accepte, statut = 'actif') => db.query(
+  'UPDATE utilisateur SET email_verifie = $2, notif_email = $3, statut_compte = $4 WHERE id_utilisateur = $1', [comptes.auteur, verifie, accepte, statut]);
+const ecrire = (message) => appel('post', `/signalements/${idSignalement}/messages`, 'agent').send({ message });
+const courriels = async () => (await db.query(
+  `SELECT lu FROM notification WHERE id_signalement = $1 AND canal = 'email' ORDER BY id_notification`, [idSignalement])).rows.map((r) => r.lu);
+
+beforeEach(async () => {
+  courriel.envoyer.mockReset().mockResolvedValue();
+  await preferences(false, true);
+  await db.query('DELETE FROM notification WHERE id_signalement = $1', [idSignalement]);
+});
 
 afterAll(async () => {
   // Ne supprime que les données créées par ce fichier
@@ -84,4 +98,41 @@ test('les envois par email ne s\'affichent pas dans l\'application', async () =>
 test('paramètres invalides', async () => {
   expect((await appel('get', '/notifications?limite=1000', 'auteur')).status).toBe(422);
   expect((await appel('patch', '/notifications/abc', 'auteur')).status).toBe(422);
+});
+
+test('F-29 : courriel envoyé une seule fois à une adresse vérifiée', async () => {
+  await preferences(true, true);
+  expect((await ecrire('Bonjour')).status).toBe(201);
+  await Promise.all([expedier(idSignalement), expedier(idSignalement)]);
+  expect(courriel.envoyer).toHaveBeenCalledTimes(1);
+  const { destinataire, texte } = courriel.envoyer.mock.calls[0][0];
+  expect(destinataire).toBe(`notif-auteur${suffixe}@exemple.cm`);
+  expect(texte).toContain('Bonjour');
+  expect(await courriels()).toEqual([true]);
+});
+
+test.each([
+  ['adresse non vérifiée', [false, true]],
+  ['courriels refusés (F-04)', [true, false]],
+  ['compte suspendu', [true, true, 'suspendu']],
+])('F-29 : pas de courriel, %s', async (_, valeurs) => {
+  await preferences(...valeurs);
+  expect((await ecrire('Bonjour')).status).toBe(201);
+  await expedier(idSignalement);
+  expect(courriel.envoyer).not.toHaveBeenCalled();
+  expect(await courriels()).toEqual([]);
+});
+
+test('F-29 : une panne de messagerie ne bloque pas l\'action, l\'envoi est retenté ensuite', async () => {
+  const erreurs = jest.spyOn(console, 'error').mockImplementation(() => {});
+  await preferences(true, true);
+  courriel.envoyer.mockRejectedValue(new Error('panne'));
+  expect((await ecrire('Premier')).status).toBe(201);
+  for (let i = 0; i < 50 && (!erreurs.mock.calls.length || (await courriels())[0]); i += 1) await new Promise((r) => { setTimeout(r, 20); });
+  expect(await courriels()).toEqual([false]);
+  courriel.envoyer.mockReset().mockResolvedValue();
+  await expedier(idSignalement);
+  expect(courriel.envoyer).toHaveBeenCalledTimes(1);
+  expect(await courriels()).toEqual([true]);
+  erreurs.mockRestore();
 });

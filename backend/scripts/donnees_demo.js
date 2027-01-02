@@ -1,17 +1,18 @@
 // Jeu de données de démonstration. Données fictives, mot de passe public : jamais en production.
-// Utilisation, depuis backend/, sur une base créée avec l'annexe 12.3 :  node scripts/donnees_demo.js
+// Utilisation, depuis backend/, sur une base créée avec l'annexe 12.3 et migrations/ :  node scripts/donnees_demo.js
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '../.env'), quiet: true });
 const bcrypt = require('bcrypt');
 const db = require('../src/noyau/db');
-const { enTransaction } = require('../src/modules/moderation/transaction');
+const { enTransaction } = require('../src/noyau/transaction');
 const { changerStatut } = require('../src/modules/moderation/statuts');
-const photos = require('../src/modules/interventions/photos');
+const photos = require('../src/noyau/photos');
 
 const MOT_DE_PASSE = 'demo1234';
 const CATEGORIES = ['Nid-de-poule', 'Affaissement', 'Route inondée', 'Route coupée', 'Absence de signalisation', 'Autre'];
 const EQUIPES = ['Équipe Centre', 'Équipe Sud'];
 // [clé et début de l'email, nom, rôle, équipe]
+// Adresses non vérifiées : aucun courriel ne part vers ces adresses fictives
 const COMPTES = [
   ['admin', 'Admin Démo', 'administrateur'],
   ['bureau', 'Agent Bureau', 'agent'],
@@ -56,7 +57,7 @@ const email = (cle) => `${cle}@demo.cm`;
 async function inserer(client, fichiers) {
   const un = async (sql, valeurs) => (await client.query(sql, valeurs)).rows[0]?.id;
   const ajouterPhoto = async (id, type, date) => {
-    const fichier = await photos.enregistrer(IMAGE, 'png');
+    const fichier = await photos.enregistrer(IMAGE);
     fichiers.push(fichier);
     await client.query('INSERT INTO photo (id_signalement, chemin_fichier, type, date_ajout) VALUES ($1, $2, $3, $4)', [id, fichier, type, date]);
   };

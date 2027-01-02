@@ -1,6 +1,6 @@
 const { ErreurApi } = require('../../noyau/erreurs');
-const { enTransaction } = require('../moderation/transaction');
-const { journaliser } = require('./journal');
+const { enTransaction } = require('../../noyau/transaction');
+const { journaliser } = require('../../noyau/journal');
 const depot = require('./depot');
 
 exports.listerCategories = depot.listerCategories;

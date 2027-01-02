@@ -3,7 +3,7 @@ const jwt = require('jsonwebtoken');
 const request = require('supertest');
 const app = require('../src/app');
 const db = require('../src/noyau/db');
-const { enTransaction } = require('../src/modules/moderation/transaction');
+const { enTransaction } = require('../src/noyau/transaction');
 const { changerStatut, transitionAutorisee } = require('../src/modules/moderation/statuts');
 
 const suffixe = Date.now();
