@@ -18,6 +18,55 @@ const schemaValidation = z.discriminatedUnion('decision', [
   }),
 ]);
 
+const ID_MAX = 2147483647;
+const GRAVITES = ['faible', 'moyenne', 'urgente'];
+const idTexte = z.coerce.number().int().positive().max(ID_MAX);
+
+const schemaListe = z.object({
+  statut: z.enum(['Nouveau', 'Valide', 'Rejete', 'Pris en charge', 'En cours', 'Resolu', 'Annule']).optional(),
+  categorie: idTexte.optional(),
+  gravite: z.enum(GRAVITES).optional(),
+  zone: idTexte.optional(),
+  du: z.iso.date().optional(),
+  au: z.iso.date().optional(),
+  tri: z.enum(['priorite', 'date']).default('priorite'),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  limite: z.coerce.number().int().min(1).max(100).default(20),
+});
+const schemaPriorite = z.object({
+  gravite: z.enum(GRAVITES).optional(),
+  // 1 : voie peu fréquentée, 2 : moyennement, 3 : très fréquentée
+  frequentation: z.number().int().min(1).max(3).optional(),
+}).refine((v) => v.gravite || v.frequentation, 'Indiquez la gravité ou la fréquentation');
+const schemaFusion = z.object({
+  doublons: z.array(z.number().int().positive().max(ID_MAX)).min(1).max(20)
+    .refine((ids) => new Set(ids).size === ids.length, 'Un doublon est cité deux fois'),
+});
+// 240 : avec sa phrase d'introduction, le texte doit tenir dans notification.message (300)
+const schemaMessage = z.object({ message: z.string().trim().min(1).max(240) });
+
+exports.lister = async (req, res) => {
+  res.json(await service.lister(valider(schemaListe, req.query)));
+};
+
+exports.fixerPriorite = async (req, res) => {
+  const { id } = valider(schemaId, req.params);
+  res.json(await service.fixerPriorite(id, valider(schemaPriorite, req.body), req.utilisateur.id));
+};
+
+exports.fusionner = async (req, res) => {
+  const { id } = valider(schemaId, req.params);
+  const { doublons } = valider(
+    schemaFusion.refine((v) => !v.doublons.includes(id), 'Un signalement ne peut pas être son propre doublon'), req.body,
+  );
+  res.json(await service.fusionner(id, doublons, req.utilisateur.id));
+};
+
+exports.ecrire = async (req, res) => {
+  const { id } = valider(schemaId, req.params);
+  res.status(201).json(await service.ecrire(id, valider(schemaMessage, req.body).message, req.utilisateur.id));
+};
+
 exports.examiner = async (req, res) => {
   const { id } = valider(schemaId, req.params);
   res.json(await service.examiner(id, valider(schemaValidation, req.body), req.utilisateur.id));

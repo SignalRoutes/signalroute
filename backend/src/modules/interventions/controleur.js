@@ -11,6 +11,9 @@ const schemaAssignation = z.object({ idSignalement: id, idEquipe: id, datePrevue
 const schemaListe = z.object({
   equipe: idTexte.optional(),
   statut: z.enum(['Pris en charge', 'En cours', 'Resolu']).optional(),
+  // Période du planning (F-27)
+  du: z.iso.date().optional(),
+  au: z.iso.date().optional(),
   page: z.coerce.number().int().min(1).max(10000).default(1),
   limite: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -19,6 +22,13 @@ const schemaStatut = z.discriminatedUnion('statut', [
   // RG-08 : la date de fin est obligatoire
   z.object({ statut: z.literal('Resolu'), dateFin: z.iso.date('La date de fin des travaux est obligatoire'), remarques }),
 ]);
+
+const schemaReplanification = z.object({ datePrevue: z.iso.date(), remarques: z.string().trim().min(1).max(1000) });
+
+exports.replanifier = async (req, res) => {
+  const params = valider(z.object({ id: idTexte }), req.params);
+  res.json(await service.replanifier(params.id, valider(schemaReplanification, req.body), req.utilisateur));
+};
 
 exports.assigner = async (req, res) => {
   res.status(201).json(await service.assigner(valider(schemaAssignation, req.body), req.utilisateur.id));

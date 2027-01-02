@@ -68,6 +68,7 @@ afterAll(async () => {
   }
   await db.query('DELETE FROM signalement WHERE id_categorie = $1', [idCategorie]);
   await db.query('DELETE FROM categorie WHERE id_categorie = $1', [idCategorie]);
+  await db.query('DELETE FROM journal_action WHERE id_utilisateur = ANY($1)', [Object.values(comptes)]);
   await db.query('DELETE FROM utilisateur WHERE id_utilisateur = ANY($1)', [Object.values(comptes)]);
   await db.query('DELETE FROM equipe WHERE id_equipe = ANY($1)', [Object.values(equipes)]);
   await db.end();
@@ -184,4 +185,21 @@ test('photo après travaux : statut, droits, format, taille et nombre contrôlé
   expect((await envoyerPhoto(id)).status).toBe(201);
   expect((await envoyerPhoto(id)).status).toBe(409);
   expect(fichiers()).toHaveLength(avant + 3);
+});
+
+test('replanifier (UC-04, A3) et filtrer par période (F-27)', async () => {
+  const { id } = (await assigner(await creerSignalement())).body;
+  const replanifier = (corps, nom = 'agentA') => appel('patch', `/interventions/${id}`, nom).send(corps);
+  const corps = { datePrevue: dates.apres, remarques: 'Matériel manquant' };
+  expect((await replanifier(corps)).body).toMatchObject({ ...corps, statut: 'Pris en charge' });
+  expect((await replanifier(corps, 'agentB')).status).toBe(403);
+  expect((await replanifier({ datePrevue: dates.apres })).status).toBe(422);
+  expect((await replanifier({ ...corps, datePrevue: dates.hier })).status).toBe(422);
+  const periode = async (du, au) => (await appel('get', `/interventions?du=${du}&au=${au}&limite=100`, 'agentA')).body.interventions.map((i) => i.id);
+  expect(await periode(dates.apres, dates.apres)).toContain(id);
+  expect(await periode(dates.hier, dates.demain)).not.toContain(id);
+  await statutIntervention(id, { statut: 'En cours' });
+  await envoyerPhoto(id);
+  await statutIntervention(id, { statut: 'Resolu', dateFin: dates.jour });
+  expect((await replanifier(corps)).status).toBe(409);
 });

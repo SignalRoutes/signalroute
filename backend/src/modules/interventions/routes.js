@@ -15,6 +15,7 @@ const recevoirPhoto = (req, res, next) => lireImage(req, res, (err) => next(
 
 router.post('/interventions', personnel, controleur.assigner);
 router.get('/interventions', personnel, controleur.lister);
+router.patch('/interventions/:id', personnel, controleur.replanifier);
 router.patch('/interventions/:id/statut', personnel, controleur.changerStatut);
 router.post('/interventions/:id/photos', personnel, recevoirPhoto, controleur.ajouterPhoto);
 

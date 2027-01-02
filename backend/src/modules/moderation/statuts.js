@@ -1,5 +1,6 @@
 // Changement de statut d'un signalement, partagé par les modules du rôle 5.
 const { ErreurApi } = require('../../noyau/erreurs');
+const { journaliser } = require('../referentiels/journal');
 
 // Transitions de la figure 1 (RG-04). L'annulation par l'auteur relève du rôle 4.
 // « Pris en charge » n'est accessible que depuis « Valide » (RG-07).
@@ -50,6 +51,9 @@ async function changerStatut(client, { idSignalement, nouveauStatut, idAuteur, m
     'INSERT INTO notification (id_utilisateur, id_signalement, message) VALUES ($1, $2, $3)',
     [signalement.id_utilisateur, idSignalement, message],
   );
+  await journaliser(client, {
+    idUtilisateur: idAuteur, action: `Statut : ${nouveauStatut}`, objet: `Signalement ${idSignalement}`, details: motif,
+  });
 }
 
 module.exports = { changerStatut, transitionAutorisee };

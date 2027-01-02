@@ -2,6 +2,13 @@ const router = require('express').Router();
 const { authentifier, autoriser } = require('../../noyau/securite');
 const controleur = require('./controleur');
 
-router.patch('/signalements/:id/validation', authentifier, autoriser('agent', 'administrateur'), controleur.examiner);
+const personnel = [authentifier, autoriser('agent', 'administrateur')];
+
+// Chemin propre au tableau de bord : GET /signalements appartient au module du rôle 4
+router.get('/moderation/signalements', personnel, controleur.lister);
+router.patch('/signalements/:id/validation', personnel, controleur.examiner);
+router.patch('/signalements/:id/priorite', personnel, controleur.fixerPriorite);
+router.post('/signalements/:id/fusion', personnel, controleur.fusionner);
+router.post('/signalements/:id/messages', personnel, controleur.ecrire);
 
 module.exports = router;

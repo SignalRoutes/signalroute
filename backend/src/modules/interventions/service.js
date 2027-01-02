@@ -1,5 +1,6 @@
 const { ErreurApi } = require('../../noyau/erreurs');
 // Module du même rôle (5) : import permis par les règles du README
+const { journaliser } = require('../referentiels/journal');
 const { enTransaction } = require('../moderation/transaction');
 const { changerStatut } = require('../moderation/statuts');
 const depot = require('./depot');
@@ -64,6 +65,21 @@ exports.changerStatut = async (id, { statut, dateFin, remarques }, utilisateur) 
         throw new ErreurApi(422, 'DATE_INVALIDE', 'La date de fin doit être comprise entre le début des travaux et aujourd\'hui');
       }
     }
+    return depot.lire(client, id);
+  });
+};
+
+// UC-04, A3 : travaux impossibles, une remarque est saisie et la date change
+exports.replanifier = async (id, { datePrevue, remarques }, utilisateur) => {
+  if (await depot.estPassee(datePrevue)) throw new ErreurApi(422, 'DATE_INVALIDE', 'La date prévue est déjà passée');
+  const equipe = await depot.equipeDe(utilisateur.id);
+  return enTransaction(async (client) => {
+    const intervention = await verrouillerAutorisee(client, id, utilisateur, equipe);
+    if (intervention.statut === 'Resolu') throw new ErreurApi(409, 'STATUT_INCOMPATIBLE', 'Cette intervention est terminée');
+    await depot.replanifier(client, id, datePrevue, remarques);
+    await journaliser(client, {
+      idUtilisateur: utilisateur.id, action: 'Replanification', objet: `Intervention ${id}`, details: `${datePrevue} : ${remarques}`,
+    });
     return depot.lire(client, id);
   });
 };

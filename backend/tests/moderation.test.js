@@ -54,6 +54,7 @@ afterAll(async () => {
   }
   await db.query('DELETE FROM signalement WHERE id_categorie = $1', [idCategorie]);
   await db.query('DELETE FROM categorie WHERE id_categorie = $1', [idCategorie]);
+  await db.query('DELETE FROM journal_action WHERE id_utilisateur = ANY($1)', [Object.values(ids)]);
   await db.query('DELETE FROM utilisateur WHERE id_utilisateur = ANY($1)', [Object.values(ids)]);
   await db.end();
 });

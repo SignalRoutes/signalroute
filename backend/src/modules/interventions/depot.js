@@ -70,7 +70,12 @@ exports.ajouterPhotoApres = async (client, idSignalement, chemin) => {
   return rows[0];
 };
 
-exports.lister = async ({ idEquipe, statut, page, limite }) => {
+exports.replanifier = (client, id, datePrevue, remarques) => client.query(
+  'UPDATE intervention SET date_prevue = $2, remarques = $3 WHERE id_intervention = $1',
+  [id, datePrevue, remarques],
+);
+
+exports.lister = async ({ idEquipe, statut, du, au, page, limite }) => {
   const { rows } = await db.query(
     `SELECT ${COLONNES}, c.nom AS categorie, s.gravite, s.description, s.adresse,
             count(*) OVER ()::int AS total
@@ -79,9 +84,10 @@ exports.lister = async ({ idEquipe, statut, page, limite }) => {
      JOIN signalement s ON s.id_signalement = i.id_signalement
      JOIN categorie c USING (id_categorie)
      WHERE ($1::int IS NULL OR i.id_equipe = $1) AND ($2::text IS NULL OR i.statut = $2)
+       AND ($5::date IS NULL OR i.date_prevue >= $5) AND ($6::date IS NULL OR i.date_prevue <= $6)
      ORDER BY i.date_prevue, i.id_intervention
      LIMIT $3 OFFSET $4`,
-    [idEquipe ?? null, statut ?? null, limite, (page - 1) * limite],
+    [idEquipe ?? null, statut ?? null, limite, (page - 1) * limite, du ?? null, au ?? null],
   );
   return rows;
 };
