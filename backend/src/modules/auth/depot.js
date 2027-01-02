@@ -17,3 +17,20 @@ exports.trouverParEmail = async (email) => {
   );
   return rows[0];
 };
+
+exports.trouverParId = async (id) => {
+  const { rows } = await db.query(
+    'SELECT id_utilisateur, mot_de_passe_hash, statut_compte FROM utilisateur WHERE id_utilisateur = $1',
+    [id],
+  );
+  return rows[0];
+};
+
+// L'ancien hash fait partie du filtre : deux utilisations simultanées du même lien ne passent pas
+exports.changerMotDePasse = async (id, ancienHash, hash) => {
+  const { rowCount } = await db.query(
+    'UPDATE utilisateur SET mot_de_passe_hash = $3 WHERE id_utilisateur = $1 AND mot_de_passe_hash = $2',
+    [id, ancienHash, hash],
+  );
+  return rowCount === 1;
+};
