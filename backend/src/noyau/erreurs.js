@@ -13,6 +13,9 @@ function gestionErreurs(err, req, res, next) {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ code: 'JSON_INVALIDE', message: 'Corps de requête illisible' });
   }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ code: 'REQUETE_TROP_LOURDE', message: 'Requête trop volumineuse' });
+  }
   console.error(err);
   res.status(500).json({ code: 'ERREUR_SERVEUR', message: 'Une erreur est survenue' });
 }
